@@ -287,15 +287,45 @@ const List<CleanPreset> kAllPresets = <CleanPreset>[
     minBytesToShow: 20 * 1024 * 1024,
   ),
 
-  // General system/user caches under Library.
+  // General system/user caches under Library (safe, shown in main tab).
+  // None here; moved to advanced below for System cache tab.
+
+  // --- System cache tab (RiskLevel.advanced): review before cleaning ---
   CleanPreset(
     id: 'library_caches_root',
     name: 'User Library caches',
     category: CleanCategory.systemCache,
-    riskLevel: RiskLevel.safe,
+    riskLevel: RiskLevel.advanced,
     base: 'library',
     path: 'Caches',
-    minBytesToShow: 100 * 1024 * 1024,
+    minBytesToShow: 50 * 1024 * 1024,
+  ),
+  CleanPreset(
+    id: 'library_logs',
+    name: 'User Library logs',
+    category: CleanCategory.systemCache,
+    riskLevel: RiskLevel.advanced,
+    base: 'library',
+    path: 'Logs',
+    minBytesToShow: 20 * 1024 * 1024,
+  ),
+  CleanPreset(
+    id: 'user_trash',
+    name: 'User Trash',
+    category: CleanCategory.systemCache,
+    riskLevel: RiskLevel.advanced,
+    base: 'home',
+    path: '.Trash',
+    minBytesToShow: 50 * 1024 * 1024,
+  ),
+  CleanPreset(
+    id: 'library_saved_state',
+    name: 'Saved Application State',
+    category: CleanCategory.systemCache,
+    riskLevel: RiskLevel.advanced,
+    base: 'library',
+    path: 'Saved Application State',
+    minBytesToShow: 20 * 1024 * 1024,
   ),
 ];
 

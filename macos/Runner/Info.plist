@@ -28,5 +28,7 @@
 	<string>MainMenu</string>
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
+	<key>NSFullDiskUsageDescription</key>
+	<string>Mac Cleaner needs access to scan and remove cache files in your home folder and Library (e.g. Xcode DerivedData, Flutter/Gradle caches, system caches). Grant Full Disk Access in System Settings → Privacy &amp; Security → Full Disk Access for full functionality.</string>
 </dict>
 </plist>

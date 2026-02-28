@@ -5,10 +5,21 @@ import 'package:flutter/foundation.dart';
 import 'cache_presets.dart';
 import 'models.dart';
 
+/// Result of a full scan: safe groups (main tab) and system cache groups (review tab).
+class ScanResult {
+  const ScanResult({
+    required this.safeGroups,
+    required this.systemCacheGroups,
+  });
+
+  final List<CleanGroup> safeGroups;
+  final List<CleanGroup> systemCacheGroups;
+}
+
 class StorageScanner {
   const StorageScanner._();
 
-  static Future<List<CleanGroup>> scanAll() async {
+  static Future<ScanResult> scanAll() async {
     final rawHome = Platform.environment['HOME'] ?? '';
     final home = _resolveHome(rawHome);
     final library = '$home/Library';
@@ -24,10 +35,35 @@ class StorageScanner {
       '${projectRoots.join('\n')}',
     );
 
+    final safeGroups = await _scanWithRiskLevel(
+      home: home,
+      library: library,
+      projectRoots: projectRoots,
+      riskLevel: RiskLevel.safe,
+    );
+    final systemCacheGroups = await _scanWithRiskLevel(
+      home: home,
+      library: library,
+      projectRoots: projectRoots,
+      riskLevel: RiskLevel.advanced,
+    );
+
+    return ScanResult(
+      safeGroups: safeGroups,
+      systemCacheGroups: systemCacheGroups,
+    );
+  }
+
+  static Future<List<CleanGroup>> _scanWithRiskLevel({
+    required String home,
+    required String library,
+    required List<String> projectRoots,
+    required RiskLevel riskLevel,
+  }) async {
     final allItems = <CleanItem>[];
 
     for (final preset in kAllPresets) {
-      if (preset.riskLevel != RiskLevel.safe) {
+      if (preset.riskLevel != riskLevel) {
         continue;
       }
 
@@ -172,21 +208,29 @@ class StorageScanner {
       if (!await root.exists()) {
         continue;
       }
-      await for (final entity in root.list(
-        recursive: true,
-        followLinks: false,
-      )) {
-        if (entity is! File) {
-          continue;
+      try {
+        await for (final entity in root.list(
+          recursive: true,
+          followLinks: false,
+        )) {
+          if (entity is! File) {
+            continue;
+          }
+          final name = entity.path;
+          if (name.endsWith('pubspec.yaml') ||
+              name.endsWith('package.json') ||
+              name.endsWith('android/app/build.gradle') ||
+              name.endsWith('Podfile')) {
+            final dir = entity.parent;
+            roots.add(dir.path);
+          }
         }
-        final name = entity.path;
-        if (name.endsWith('pubspec.yaml') ||
-            name.endsWith('package.json') ||
-            name.endsWith('android/app/build.gradle') ||
-            name.endsWith('Podfile')) {
-          final dir = entity.parent;
-          roots.add(dir.path);
-        }
+      } catch (e) {
+        // Skip directories the OS denies access to (e.g. "Operation not permitted"
+        // without Full Disk Access, or sandbox restrictions).
+        debugPrint(
+          'StorageScanner: cannot list ${root.path}: $e',
+        );
       }
     }
 

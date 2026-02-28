@@ -40,10 +40,12 @@ class CleanerHomePage extends StatefulWidget {
 }
 
 class _CleanerHomePageState extends State<CleanerHomePage> {
-  List<CleanGroup> _groups = <CleanGroup>[];
+  List<CleanGroup> _safeGroups = <CleanGroup>[];
+  List<CleanGroup> _systemCacheGroups = <CleanGroup>[];
   bool _isScanning = false;
   bool _isCleaning = false;
   String? _errorMessage;
+  int _selectedTabIndex = 0;
 
   @override
   void initState() {
@@ -57,9 +59,10 @@ class _CleanerHomePageState extends State<CleanerHomePage> {
       _errorMessage = null;
     });
     try {
-      final groups = await StorageScanner.scanAll();
+      final result = await StorageScanner.scanAll();
       setState(() {
-        _groups = groups;
+        _safeGroups = result.safeGroups;
+        _systemCacheGroups = result.systemCacheGroups;
       });
     } catch (e) {
       setState(() {
@@ -74,13 +77,17 @@ class _CleanerHomePageState extends State<CleanerHomePage> {
     }
   }
 
-  Future<void> _cleanSelected() async {
+  List<CleanGroup> get _currentTabGroups =>
+      _selectedTabIndex == 0 ? _safeGroups : _systemCacheGroups;
+
+  Future<void> _cleanSelectedInCurrentTab() async {
+    final groups = _currentTabGroups;
     setState(() {
       _isCleaning = true;
       _errorMessage = null;
     });
     try {
-      await StorageScanner.cleanSelected(_groups);
+      await StorageScanner.cleanSelected(groups);
       await _runScan();
     } catch (e) {
       setState(() {
@@ -95,9 +102,17 @@ class _CleanerHomePageState extends State<CleanerHomePage> {
     }
   }
 
-  int _selectedBytes() {
+  int _totalBytesFor(List<CleanGroup> groups) {
     int total = 0;
-    for (final group in _groups) {
+    for (final group in groups) {
+      total += group.totalSizeBytes;
+    }
+    return total;
+  }
+
+  int _selectedBytesFor(List<CleanGroup> groups) {
+    int total = 0;
+    for (final group in groups) {
       for (final item in group.items) {
         if (item.isSelected && item.sizeBytes != null) {
           total += item.sizeBytes!;
@@ -107,15 +122,7 @@ class _CleanerHomePageState extends State<CleanerHomePage> {
     return total;
   }
 
-  int _totalBytes() {
-    int total = 0;
-    for (final group in _groups) {
-      total += group.totalSizeBytes;
-    }
-    return total;
-  }
-
-  void _toggleGroupSelection(CleanGroup group, bool value) {
+  void _toggleGroupSelection(List<CleanGroup> groups, CleanGroup group, bool value) {
     setState(() {
       group.isSelected = value;
       for (final item in group.items) {
@@ -124,10 +131,10 @@ class _CleanerHomePageState extends State<CleanerHomePage> {
     });
   }
 
-  void _toggleItemSelection(CleanItem item, bool value) {
+  void _toggleItemSelection(List<CleanGroup> groups, CleanItem item, bool value) {
     setState(() {
       item.isSelected = value;
-      final parentGroup = _groups.firstWhere(
+      final parentGroup = groups.firstWhere(
         (group) => group.items.contains(item),
       );
       parentGroup.isSelected =
@@ -137,8 +144,10 @@ class _CleanerHomePageState extends State<CleanerHomePage> {
 
   @override
   Widget build(BuildContext context) {
-    final totalBytes = _totalBytes();
-    final selectedBytes = _selectedBytes();
+    final groups = _currentTabGroups;
+    final totalBytes = _totalBytesFor(groups);
+    final selectedBytes = _selectedBytesFor(groups);
+    final isSystemCacheTab = _selectedTabIndex == 1;
 
     return Scaffold(
       backgroundColor: const Color(0xFFF3F4F6),
@@ -150,15 +159,33 @@ class _CleanerHomePageState extends State<CleanerHomePage> {
               onRescan: _runScan,
             ),
             Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 8),
+              child: _TabBarSection(
+                selectedIndex: _selectedTabIndex,
+                onTabChanged: (index) {
+                  setState(() {
+                    _selectedTabIndex = index;
+                  });
+                },
+              ),
+            ),
+            Padding(
               padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
               child: _SummarySection(
                 totalBytes: totalBytes,
                 selectedBytes: selectedBytes,
                 isCleaning: _isCleaning,
-                onCleanSelected:
-                    selectedBytes > 0 && !_isCleaning ? _cleanSelected : null,
+                isSystemCacheTab: isSystemCacheTab,
+                onCleanSelected: selectedBytes > 0 && !_isCleaning
+                    ? _cleanSelectedInCurrentTab
+                    : null,
               ),
             ),
+            if (isSystemCacheTab)
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 0),
+                child: _SystemCacheWarningBanner(),
+              ),
             if (_errorMessage != null)
               Padding(
                 padding:
@@ -179,28 +206,33 @@ class _CleanerHomePageState extends State<CleanerHomePage> {
                       ? const Center(
                           child: CircularProgressIndicator(),
                         )
-                      : _groups.isEmpty
-                          ? const Center(
+                      : groups.isEmpty
+                          ? Center(
                               child: Text(
-                                'No removable caches found.\n'
-                                'You are all clean!',
+                                isSystemCacheTab
+                                    ? 'No system cache items found.\n'
+                                      'Rescan after macOS creates more data.'
+                                    : 'No removable caches found.\n'
+                                      'You are all clean!',
                                 textAlign: TextAlign.center,
                               ),
                             )
                           : ListView.separated(
                               padding: const EdgeInsets.all(16),
                               itemBuilder: (context, index) {
-                                final group = _groups[index];
+                                final group = groups[index];
                                 return _GroupTile(
                                   group: group,
                                   onGroupSelectionChanged: (value) =>
-                                      _toggleGroupSelection(group, value),
-                                  onItemSelectionChanged: _toggleItemSelection,
+                                      _toggleGroupSelection(
+                                          groups, group, value),
+                                  onItemSelectionChanged: (item, value) =>
+                                      _toggleItemSelection(groups, item, value),
                                 );
                               },
                               separatorBuilder: (context, index) =>
                                   const SizedBox(height: 8),
-                              itemCount: _groups.length,
+                              itemCount: groups.length,
                             ),
                 ),
               ),
@@ -284,17 +316,153 @@ class _HeaderBar extends StatelessWidget {
   }
 }
 
+class _TabBarSection extends StatelessWidget {
+  const _TabBarSection({
+    required this.selectedIndex,
+    required this.onTabChanged,
+  });
+
+  final int selectedIndex;
+  final void Function(int index) onTabChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(12),
+        boxShadow: <BoxShadow>[
+          BoxShadow(
+            color: const Color(0x11000000),
+            blurRadius: 8,
+            offset: const Offset(0, 1),
+          ),
+        ],
+      ),
+      child: Row(
+        children: <Widget>[
+          Expanded(
+            child: _TabChip(
+              label: 'Clean',
+              icon: Icons.shield_rounded,
+              isSelected: selectedIndex == 0,
+              onTap: () => onTabChanged(0),
+            ),
+          ),
+          Expanded(
+            child: _TabChip(
+              label: 'System cache',
+              icon: Icons.warning_amber_rounded,
+              isSelected: selectedIndex == 1,
+              onTap: () => onTabChanged(1),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _TabChip extends StatelessWidget {
+  const _TabChip({
+    required this.label,
+    required this.icon,
+    required this.isSelected,
+    required this.onTap,
+  });
+
+  final String label;
+  final IconData icon;
+  final bool isSelected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: isSelected ? const Color(0xFF3B82F6).withOpacity(0.12) : Colors.transparent,
+      borderRadius: BorderRadius.circular(8),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(8),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 12),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: <Widget>[
+              Icon(
+                icon,
+                size: 18,
+                color: isSelected ? const Color(0xFF3B82F6) : Colors.black54,
+              ),
+              const SizedBox(width: 8),
+              Text(
+                label,
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: isSelected ? FontWeight.w600 : FontWeight.w500,
+                  color: isSelected ? const Color(0xFF3B82F6) : Colors.black54,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _SystemCacheWarningBanner extends StatelessWidget {
+  const _SystemCacheWarningBanner();
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: Colors.orange.shade50,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: Colors.orange.shade200),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Icon(
+            Icons.info_outline_rounded,
+            color: Colors.orange.shade700,
+            size: 20,
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              'Review each item before cleaning. These locations can contain '
+              'more than cache data; only delete what you no longer need.',
+              style: TextStyle(
+                fontSize: 12,
+                color: Colors.orange.shade900,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class _SummarySection extends StatelessWidget {
   const _SummarySection({
     required this.totalBytes,
     required this.selectedBytes,
     required this.isCleaning,
+    required this.isSystemCacheTab,
     required this.onCleanSelected,
   });
 
   final int totalBytes;
   final int selectedBytes;
   final bool isCleaning;
+  final bool isSystemCacheTab;
   final Future<void> Function()? onCleanSelected;
 
   String _formatBytes(int bytes) {
@@ -371,7 +539,9 @@ class _SummarySection extends StatelessWidget {
                       Text(
                         selectedBytes > 0
                             ? '$selectedLabel selected'
-                            : 'Select items to clean',
+                            : (isSystemCacheTab
+                                ? 'Select items to clean (review first)'
+                                : 'Select items to clean'),
                         style: const TextStyle(
                           fontSize: 12,
                           color: Colors.black54,
